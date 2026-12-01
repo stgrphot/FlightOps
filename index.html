@@ -8,6 +8,10 @@
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
     <!-- React & ReactDOM -->
     <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
@@ -16,10 +20,13 @@
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
     <style>
-        /* Custom styles for Leaflet markers if needed specifically */
-        .leaflet-div-icon {
+        /* Custom styles for Leaflet markers */
+        .leaflet-div-icon, .custom-div-icon, .label-icon {
             background: transparent;
             border: none;
+        }
+        .leaflet-container {
+            background-color: #090d16 !important;
         }
     </style>
 </head>
@@ -27,10 +34,9 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        // --- IMPORTS REPLACEMENT (Lucide Icons as Components) ---
         const { useState, useEffect, useRef } = React;
 
-        // Helper for icons
+        // Helper for SVG icons
         const Icon = ({ children, ...props }) => (
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
                 {children}
@@ -47,645 +53,601 @@
         const Navigation = (props) => <Icon {...props}><polygon points="3 11 22 2 13 21 11 13 3 11"/></Icon>;
         const ArrowRight = (props) => <Icon {...props}><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></Icon>;
 
+        const APP_DATA_KEY = 'flight-focus-data-v6';
 
-        // --- ORIGINAL CODE START (Modified only to remove imports/exports) ---
-
-        const APP_DATA_KEY = 'flight-focus-data-v5';
-
-        // Real World Coordinates (Lat, Lng)
-        const ORIGIN = { id: 'lszh', name: 'Zurich', icao: 'LSZH', lat: 47.4582, lng: 8.5555 };
-
-        const DESTINATIONS = [
-            { id: 'test', name: 'Test Loop', icao: 'TEST', duration: 20, miles: 10, lat: 47.46, lng: 8.6, description: 'System Check (20s)' },
-            { id: 'london', name: 'London', icao: 'EGLL', duration: 25 * 60, miles: 500, lat: 51.4700, lng: -0.4543, description: 'Commute' },
-            { id: 'ny', name: 'New York', icao: 'KJFK', duration: 45 * 60, miles: 3300, lat: 40.6413, lng: -73.7781, description: 'Deep Work' },
-            { id: 'tokyo', name: 'Tokyo', icao: 'RJTT', duration: 60 * 60, miles: 5900, lat: 35.5494, lng: 139.7798, description: 'Endurance' },
-            { id: 'sydney', name: 'Sydney', icao: 'YSSY', duration: 90 * 60, miles: 9000, lat: -33.9399, lng: 151.1753, description: 'Marathon' },
-            { id: 'la', name: 'Los Angeles', icao: 'KLAX', duration: 50 * 60, miles: 5100, lat: 33.9416, lng: -118.4085, description: 'West Coast' },
-            { id: 'dubai', name: 'Dubai', icao: 'OMDB', duration: 40 * 60, miles: 2600, lat: 25.2532, lng: 55.3657, description: 'Desert Heat' },
-            { id: 'rio', name: 'Rio de Janeiro', icao: 'SBGL', duration: 35 * 60, miles: 5200, lat: -22.8134, lng: -43.2494, description: 'South Atlantic' },
+        // Alle verfügbaren Flughäfen weltweit (inkl. Zürich als Start-Hub)
+        const AIRPORTS = [
+            { id: 'lszh', name: 'Zurich', icao: 'LSZH', lat: 47.4582, lng: 8.5555, description: 'European Hub' },
+            { id: 'test', name: 'Test Loop', icao: 'TEST', lat: 47.46, lng: 8.6, description: 'System Check (20s)', fixedDuration: 20, fixedMiles: 10 },
+            { id: 'london', name: 'London', icao: 'EGLL', lat: 51.4700, lng: -0.4543, description: 'Heathrow' },
+            { id: 'ny', name: 'New York', icao: 'KJFK', lat: 40.6413, lng: -73.7781, description: 'JFK International' },
+            { id: 'tokyo', name: 'Tokyo', icao: 'RJTT', lat: 35.5494, lng: 139.7798, description: 'Haneda' },
+            { id: 'sydney', name: 'Sydney', icao: 'YSSY', lat: -33.9399, lng: 151.1753, description: 'Kingsford Smith' },
+            { id: 'la', name: 'Los Angeles', icao: 'KLAX', lat: 33.9416, lng: -118.4085, description: 'LAX' },
+            { id: 'dubai', name: 'Dubai', icao: 'OMDB', lat: 25.2532, lng: 55.3657, description: 'International' },
+            { id: 'rio', name: 'Rio de Janeiro', icao: 'SBGL', lat: -22.8134, lng: -43.2494, description: 'Galeão' },
         ];
 
+        // Berechnet echte Distanz (in nautischen Meilen) und Fokus-Zeit zwischen zwei Flughäfen
+        const calculateRouteDetails = (origin, dest) => {
+            if (dest.id === 'test') {
+                return { miles: dest.fixedMiles, duration: dest.fixedDuration };
+            }
+            const R = 3440.065; // Erdradius in nautischen Meilen (NM)
+            const toRad = (deg) => deg * Math.PI / 180;
+            const dLat = toRad(dest.lat - origin.lat);
+            const dLon = toRad(dest.lng - origin.lng);
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(toRad(origin.lat)) * Math.cos(toRad(dest.lat)) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            const miles = Math.max(150, Math.round(R * c));
+            
+            // Fokus-Dauer skalieren (ca. 15 bis 90 Minuten je nach Entfernung)
+            const mins = Math.min(90, Math.max(15, Math.round(miles / 95)));
+            return { miles, duration: mins * 60 };
+        };
+
         const RANKS = [
-            { title: 'Trainee', minMiles: 0 },
-            { title: 'Co-Pilot', minMiles: 5000 },
-            { title: 'Captain', minMiles: 20000 },
-            { title: 'Ace', minMiles: 50000 },
+            { minMiles: 0, title: 'Cadet' },
+            { minMiles: 1000, title: 'Second Officer' },
+            { minMiles: 3000, title: 'First Officer' },
+            { minMiles: 8000, title: 'Captain' },
+            { minMiles: 20000, title: 'Senior Captain' },
+            { minMiles: 50000, title: 'Chief Pilot' }
         ];
 
         function FlightFocusApp() {
-            const [status, setStatus] = useState('loading'); // loading, terminal, flying, crashed, landed
+            const [status, setStatus] = useState('terminal'); // 'terminal' | 'flying' | 'crashed' | 'landed'
+            const [selectedMapDest, setSelectedMapDest] = useState(null);
             const [currentDest, setCurrentDest] = useState(null);
             const [timeLeft, setTimeLeft] = useState(0);
-            const [soundEnabled, setSoundEnabled] = useState(false);
-            const [selectedMapDest, setSelectedMapDest] = useState(null);
-            const [flightStats, setFlightStats] = useState({ alt: 0, kts: 0, heading: 0, phase: 'PARKED' });
-            const [mapLoaded, setMapLoaded] = useState(false);
-            
+            const [totalDuration, setTotalDuration] = useState(0);
+            const [isMuted, setIsMuted] = useState(false);
+
             const [userData, setUserData] = useState({
                 totalMiles: 0,
                 flightsCompleted: 0,
                 crashes: 0,
+                currentLocationId: 'lszh' // Speichert den aktuellen Flughafen dauerhaft
             });
 
-            // Refs
-            const audioCtxRef = useRef(null);
-            const oscillatorRef = useRef(null);
-            const gainNodeRef = useRef(null);
-            
+            // Aktueller Startflughafen basierend auf dem Spielstand
+            const currentOrigin = AIRPORTS.find(a => a.id === userData.currentLocationId) || AIRPORTS[0];
+
+            // Map & Audio Refs
             const mapRef = useRef(null);
             const mapInstanceRef = useRef(null);
             const markersGroupRef = useRef(null);
+            const routeLineRef = useRef(null);
             const flightPathRef = useRef(null);
             const planeMarkerRef = useRef(null);
-            const routeLineRef = useRef(null);
+            const audioCtxRef = useRef(null);
+            const noiseNodeRef = useRef(null);
+            const gainNodeRef = useRef(null);
 
-            // --- INITIALIZATION ---
+            // --- INITIALIZATION & STORAGE ---
 
             useEffect(() => {
-                const saved = localStorage.getItem(APP_DATA_KEY);
-                if (saved) setUserData(JSON.parse(saved));
+                try {
+                    const saved = localStorage.getItem(APP_DATA_KEY);
+                    if (saved) {
+                        const parsed = JSON.parse(saved);
+                        setUserData(prev => ({
+                            ...prev,
+                            ...parsed,
+                            currentLocationId: parsed.currentLocationId || 'lszh'
+                        }));
+                    }
+                } catch (e) {
+                    console.error("Could not load save state", e);
+                }
             }, []);
 
             useEffect(() => {
-                localStorage.setItem(APP_DATA_KEY, JSON.stringify(userData));
+                try {
+                    localStorage.setItem(APP_DATA_KEY, JSON.stringify(userData));
+                } catch (e) {
+                    console.error("Could not save state", e);
+                }
             }, [userData]);
 
-            // Load Leaflet
-            useEffect(() => {
-                if (document.getElementById('leaflet-css')) {
-                    setMapLoaded(true);
-                    setStatus('terminal');
-                    return;
+            // --- AUDIO ENGINE (Ambient Cabin Hum) ---
+
+            const startSound = () => {
+                if (isMuted) return;
+                try {
+                    if (!audioCtxRef.current) {
+                        const AudioContext = window.AudioContext || window.webkitAudioContext;
+                        audioCtxRef.current = new AudioContext();
+                    }
+                    const ctx = audioCtxRef.current;
+                    if (ctx.state === 'suspended') ctx.resume();
+
+                    // Brown/Pink noise generator for soft cabin hum
+                    const bufferSize = ctx.sampleRate * 2;
+                    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+                    const data = buffer.getChannelData(0);
+                    let lastOut = 0;
+                    for (let i = 0; i < bufferSize; i++) {
+                        const white = Math.random() * 2 - 1;
+                        data[i] = (lastOut + (0.02 * white)) / 1.02;
+                        lastOut = data[i];
+                        data[i] *= 1.5;
+                    }
+
+                    const noise = ctx.createBufferSource();
+                    noise.buffer = buffer;
+                    noise.loop = true;
+
+                    const filter = ctx.createBiquadFilter();
+                    filter.type = 'lowpass';
+                    filter.frequency.value = 180;
+
+                    const gain = ctx.createGain();
+                    gain.gain.value = 0.08;
+
+                    noise.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(ctx.destination);
+
+                    noise.start();
+                    noiseNodeRef.current = noise;
+                    gainNodeRef.current = gain;
+                } catch (e) {
+                    console.warn("Audio init failed", e);
                 }
+            };
 
-                const link = document.createElement('link');
-                link.id = 'leaflet-css';
-                link.rel = 'stylesheet';
-                link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-                document.head.appendChild(link);
+            const stopSound = () => {
+                if (noiseNodeRef.current) {
+                    try {
+                        noiseNodeRef.current.stop();
+                        noiseNodeRef.current.disconnect();
+                    } catch (e) {}
+                    noiseNodeRef.current = null;
+                }
+            };
 
-                const script = document.createElement('script');
-                script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-                script.async = true;
-                script.onload = () => {
-                    setMapLoaded(true);
-                    setStatus('terminal');
-                };
-                document.body.appendChild(script);
-            }, []);
+            const toggleMute = () => {
+                setIsMuted(prev => {
+                    const next = !prev;
+                    if (gainNodeRef.current) {
+                        gainNodeRef.current.gain.value = next ? 0 : 0.08;
+                    } else if (!next && status === 'flying') {
+                        startSound();
+                    }
+                    return next;
+                });
+            };
 
-            // --- MAP ENGINE ---
+            // --- MAP INITIALIZATION ---
 
-            // 1. Initialize Map Instance (Only runs once when map is loaded)
             useEffect(() => {
-                if (!mapLoaded || !mapRef.current || mapInstanceRef.current) return;
-
+                if (!mapRef.current || mapInstanceRef.current) return;
                 const L = window.L;
+                if (!L) return;
+
                 const map = L.map(mapRef.current, {
-                    center: [ORIGIN.lat, ORIGIN.lng],
+                    center: [currentOrigin.lat, currentOrigin.lng],
                     zoom: 4,
                     zoomControl: false,
-                    attributionControl: false,
-                    renderer: L.canvas()
+                    attributionControl: false
                 });
 
-                // Dark Matter Tiles (CartoDB)
-                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-                    maxZoom: 19,
-                    subdomains: 'abcd',
+                // Esri World Dark Gray Canvas (Kein API-Key nötig, funktioniert überall)
+                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+                    maxZoom: 16
                 }).addTo(map);
 
-                mapInstanceRef.current = map;
                 markersGroupRef.current = L.layerGroup().addTo(map);
+                mapInstanceRef.current = map;
 
-            }, [mapLoaded]);
+                return () => {
+                    map.remove();
+                    mapInstanceRef.current = null;
+                };
+            }, []);
 
-            // 2. Handle Mode Switching (Terminal vs Flying) - Updates layers
+            // --- MAP RENDERING BY STATUS ---
+
             useEffect(() => {
-                if (!mapInstanceRef.current) return;
                 const map = mapInstanceRef.current;
                 const L = window.L;
+                if (!map || !L || !markersGroupRef.current) return;
 
-                // Clear previous layers
+                // Clear previous elements
                 markersGroupRef.current.clearLayers();
-                if (flightPathRef.current) flightPathRef.current.remove();
-                if (planeMarkerRef.current) planeMarkerRef.current.remove();
-                if (routeLineRef.current) routeLineRef.current.remove();
+                if (routeLineRef.current) { routeLineRef.current.remove(); routeLineRef.current = null; }
+                if (flightPathRef.current) { flightPathRef.current.remove(); flightPathRef.current = null; }
+                if (planeMarkerRef.current) { planeMarkerRef.current.remove(); planeMarkerRef.current = null; }
 
                 if (status === 'terminal') {
                     // --- TERMINAL MODE ---
                     
-                    // Origin Marker
+                    // Origin Marker (Aktueller Standort)
                     const originIcon = L.divIcon({
                         className: 'custom-div-icon',
-                        html: `<div style="background-color: #10b981; width: 12px; height: 12px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 10px #10b981;"></div>`,
-                        iconSize: [12, 12],
-                        iconAnchor: [6, 6]
+                        html: `<div style="background-color: #10b981; width: 14px; height: 14px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 12px #10b981;"></div>`,
+                        iconSize: [14, 14],
+                        iconAnchor: [7, 7]
                     });
-                    L.marker([ORIGIN.lat, ORIGIN.lng], { icon: originIcon })
+                    L.marker([currentOrigin.lat, currentOrigin.lng], { icon: originIcon })
                         .addTo(markersGroupRef.current)
-                        .bindPopup("<b>HUB: Zurich (LSZH)</b>");
+                        .bindPopup(`<b>CURRENT LOCATION: ${currentOrigin.name} (${currentOrigin.icao})</b>`);
 
-                    // Destination Markers
-                    DESTINATIONS.forEach(dest => {
+                    // Destination Markers (Alle anderen Flughäfen)
+                    AIRPORTS.filter(a => a.id !== currentOrigin.id).forEach(airport => {
+                        const route = calculateRouteDetails(currentOrigin, airport);
+                        const destWithRoute = { ...airport, ...route };
+
                         const destIcon = L.divIcon({
-                        className: 'custom-div-icon',
-                        html: `<div style="background-color: #3b82f6; width: 10px; height: 10px; border-radius: 50%; border: 1px solid white;"></div>`,
-                        iconSize: [10, 10],
-                        iconAnchor: [5, 5]
+                            className: 'custom-div-icon',
+                            html: `<div style="background-color: #3b82f6; width: 10px; height: 10px; border-radius: 50%; border: 1px solid white; cursor: pointer;"></div>`,
+                            iconSize: [10, 10],
+                            iconAnchor: [5, 5]
                         });
 
-                        const marker = L.marker([dest.lat, dest.lng], { icon: destIcon }).addTo(markersGroupRef.current);
+                        const marker = L.marker([airport.lat, airport.lng], { icon: destIcon }).addTo(markersGroupRef.current);
                         
                         marker.on('click', () => {
-                        setSelectedMapDest(dest);
-                        map.flyToBounds([[ORIGIN.lat, ORIGIN.lng], [dest.lat, dest.lng]], { padding: [50, 50], duration: 1.5 });
+                            setSelectedMapDest(destWithRoute);
+                            map.flyToBounds([[currentOrigin.lat, currentOrigin.lng], [airport.lat, airport.lng]], { padding: [60, 60], duration: 1.2 });
                         });
                         
-                        // Label
+                        // Label mit dynamischer Flugzeit
                         const labelIcon = L.divIcon({
-                        className: 'label-icon',
-                        html: `<div style="background: rgba(15, 23, 42, 0.8); color: #94a3b8; padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 10px; white-space: nowrap; border: 1px solid #334155;">${dest.icao} ${Math.floor(dest.duration/60)}m</div>`,
-                        iconSize: [60, 20],
-                        iconAnchor: [-10, 10]
+                            className: 'label-icon',
+                            html: `<div style="background: rgba(15, 23, 42, 0.85); color: #94a3b8; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 10px; white-space: nowrap; border: 1px solid #334155;">${airport.icao} ${airport.id === 'test' ? '20s' : Math.floor(route.duration/60) + 'm'}</div>`,
+                            iconSize: [65, 20],
+                            iconAnchor: [-10, 10]
                         });
-                        L.marker([dest.lat, dest.lng], { icon: labelIcon, interactive: false }).addTo(markersGroupRef.current);
+                        L.marker([airport.lat, airport.lng], { icon: labelIcon, interactive: false }).addTo(markersGroupRef.current);
                     });
 
-                    // Reset view to origin
-                    map.flyTo([ORIGIN.lat, ORIGIN.lng], 4, { duration: 1.5 });
+                    // Kamera auf aktuellen Standort zentrieren
+                    map.flyTo([currentOrigin.lat, currentOrigin.lng], 4, { duration: 1.2 });
 
                 } else if (status === 'flying' && currentDest) {
                     // --- FLIGHT MODE ---
 
-                    // Add Origin Marker (Visible during flight)
+                    // Origin Marker
                     const originIcon = L.divIcon({
                         className: 'custom-div-icon',
                         html: `<div style="background-color: #10b981; width: 10px; height: 10px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 5px #10b981;"></div>`,
                         iconSize: [10, 10],
                         iconAnchor: [5, 5]
                     });
-                    L.marker([ORIGIN.lat, ORIGIN.lng], { icon: originIcon })
-                        .addTo(markersGroupRef.current)
-                        .bindPopup("<b>LSZH</b>");
+                    L.marker([currentOrigin.lat, currentOrigin.lng], { icon: originIcon })
+                        .addTo(markersGroupRef.current);
 
-                    // Add Destination Marker (Visible during flight)
+                    // Destination Marker
                     const destIcon = L.divIcon({
                         className: 'custom-div-icon',
-                        html: `<div style="background-color: #3b82f6; width: 10px; height: 10px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 5px #3b82f6;"></div>`,
+                        html: `<div style="background-color: #3b82f6; width: 10px; height: 10px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 8px #3b82f6;"></div>`,
                         iconSize: [10, 10],
                         iconAnchor: [5, 5]
                     });
                     L.marker([currentDest.lat, currentDest.lng], { icon: destIcon })
-                        .addTo(markersGroupRef.current)
-                        .bindPopup(`<b>${currentDest.icao}</b>`);
-
+                        .addTo(markersGroupRef.current);
 
                     // Dashed Route Line
-                    routeLineRef.current = L.polyline([[ORIGIN.lat, ORIGIN.lng], [currentDest.lat, currentDest.lng]], {
+                    routeLineRef.current = L.polyline([[currentOrigin.lat, currentOrigin.lng], [currentDest.lat, currentDest.lng]], {
                         color: '#64748b', 
                         weight: 2,
                         dashArray: '5, 10'
                     }).addTo(map);
 
                     // Flown Path (Yellow)
-                    flightPathRef.current = L.polyline([], {
+                    flightPathRef.current = L.polyline([[currentOrigin.lat, currentOrigin.lng]], {
                         color: '#eab308', 
                         weight: 3
                     }).addTo(map);
 
                     // Plane Marker
-                    const planeHtml = `<div id="plane-marker" style="transition: transform 0.5s linear; transform-origin: center;">
-                            <svg width="32" height="32" viewBox="0 0 24 24" fill="#fbbf24" style="filter: drop-shadow(0px 4px 4px rgba(0,0,0,0.5));">
-                            <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
-                            </svg>
-                        </div>`;
-                    
                     const planeIcon = L.divIcon({
-                        className: 'plane-icon-marker',
-                        html: planeHtml,
-                        iconSize: [32, 32],
-                        iconAnchor: [16, 16]
+                        className: 'custom-div-icon',
+                        html: `<div id="plane-marker" style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; transition: transform 0.3s linear;">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="#eab308" stroke="#000" stroke-width="1.5">
+                                    <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>
+                                </svg>
+                               </div>`,
+                        iconSize: [24, 24],
+                        iconAnchor: [12, 12]
                     });
-
-                    planeMarkerRef.current = L.marker([ORIGIN.lat, ORIGIN.lng], { icon: planeIcon, zIndexOffset: 1000 }).addTo(map);
+                    planeMarkerRef.current = L.marker([currentOrigin.lat, currentOrigin.lng], { icon: planeIcon, zIndexOffset: 1000 }).addTo(map);
                     
-                    // Fit bounds
-                    map.fitBounds([[ORIGIN.lat, ORIGIN.lng], [currentDest.lat, currentDest.lng]], { padding: [50, 50] });
+                    map.fitBounds([[currentOrigin.lat, currentOrigin.lng], [currentDest.lat, currentDest.lng]], { padding: [60, 60] });
                 }
+            }, [status, currentDest, currentOrigin]);
 
-            }, [status, currentDest]); 
+            // --- FLIGHT TIMER & ANIMATION ---
 
-            // 3. Flight Animation Loop (Update Plane Position)
             useEffect(() => {
-                if (status === 'flying' && mapInstanceRef.current && planeMarkerRef.current && currentDest) {
-                    const totalDuration = currentDest.duration;
-                    const elapsed = totalDuration - timeLeft;
-                    
-                    // Calculate Phases (Must match physics loop)
-                    const taxiTime = Math.min(totalDuration * 0.05, 60);
-                    const airDuration = totalDuration - (2 * taxiTime);
-                    
-                    let progress = 0;
+                if (status !== 'flying' || !currentDest) return;
 
-                    if (elapsed < taxiTime) {
-                        // TAXI OUT: Stay at origin (0 progress)
-                        progress = 0;
-                    } else if (timeLeft < taxiTime) {
-                        // TAXI IN: Stay at destination (100% progress)
-                        progress = 1;
-                    } else {
-                        // IN AIR: Interpolate between 0 and 1
-                        const airElapsed = elapsed - taxiTime;
-                        progress = airElapsed / airDuration;
-                    }
-                    
-                    // Safety Clamp
-                    progress = Math.max(0, Math.min(1, progress));
-                    
-                    // Calculate current position
-                    const curLat = ORIGIN.lat + (currentDest.lat - ORIGIN.lat) * progress;
-                    const curLng = ORIGIN.lng + (currentDest.lng - ORIGIN.lng) * progress;
-                    const newPos = [curLat, curLng];
-                    
-                    // Update Marker
+                const timer = setInterval(() => {
+                    setTimeLeft(prev => {
+                        if (prev <= 1) {
+                            clearInterval(timer);
+                            landFlight();
+                            return 0;
+                        }
+                        return prev - 1;
+                    });
+                }, 1000);
+
+                return () => clearInterval(timer);
+            }, [status, currentDest]);
+
+            // Update plane position on map as time progresses
+            useEffect(() => {
+                if (status !== 'flying' || !currentDest || totalDuration <= 0) return;
+
+                const progress = Math.min(1, Math.max(0, (totalDuration - timeLeft) / totalDuration));
+                const curLat = currentOrigin.lat + (currentDest.lat - currentOrigin.lat) * progress;
+                const curLng = currentOrigin.lng + (currentDest.lng - currentOrigin.lng) * progress;
+                const newPos = [curLat, curLng];
+
+                if (planeMarkerRef.current) {
                     planeMarkerRef.current.setLatLng(newPos);
-                    
-                    // Update Heading Rotation
-                    const heading = calculateHeading(ORIGIN.lat, ORIGIN.lng, currentDest.lat, currentDest.lng);
-                    const el = document.getElementById('plane-marker');
-                    if (el) el.style.transform = `rotate(${heading}deg)`;
-
-                    // Update Path (Only add points if we are moving)
-                    if (flightPathRef.current) {
-                        // If we are starting (progress 0), ensure start point
-                        if (progress === 0 && flightPathRef.current.getLatLngs().length === 0) {
-                            flightPathRef.current.addLatLng(newPos);
-                        } 
-                        // If moving or arrived
-                        else if (progress > 0) {
-                            const latlngs = flightPathRef.current.getLatLngs();
-                            const lastPoint = latlngs[latlngs.length - 1];
-                            
-                            // Only add point if moved significantly to avoid clutter
-                            if (!lastPoint || (Math.abs(lastPoint.lat - curLat) > 0.0001 || Math.abs(lastPoint.lng - curLng) > 0.0001)) {
-                                flightPathRef.current.addLatLng(newPos);
-                            }
-                        }
-                    }
-
-                    // Pan Map (Follow plane) - Only when moving in air
-                    if (progress > 0 && progress < 1) {
-                        mapInstanceRef.current.panTo(newPos, { animate: true, duration: 1 });
-                    }
                 }
-            }, [timeLeft, status]); // Runs every second when timeLeft changes
-
-            // --- PHYSICS & LOGIC ---
-
-            useEffect(() => {
-                let interval = null;
-                if (status === 'flying' && timeLeft > 0) {
-                    interval = setInterval(() => {
-                        setTimeLeft((prev) => prev - 1);
-                        updateFlightPhysics();
-                    }, 1000);
-                } else if (status === 'flying' && timeLeft === 0) {
-                    landFlight();
-                }
-                return () => clearInterval(interval);
-            }, [status, timeLeft]);
-
-            // Anti-cheat
-            useEffect(() => {
-                const handleVisibilityChange = () => {
-                    if (document.hidden && status === 'flying') crashFlight();
-                };
-                document.addEventListener('visibilitychange', handleVisibilityChange);
-                return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-            }, [status]);
-
-            const updateFlightPhysics = () => {
-                if (!currentDest) return;
-
-                const totalDuration = currentDest.duration;
-                const elapsed = totalDuration - timeLeft;
-                
-                const taxiTime = Math.min(totalDuration * 0.05, 60);
-                const flightTime = totalDuration - (2 * taxiTime);
-                const climbTime = flightTime * 0.15;
-                const descentTime = flightTime * 0.15;
-
-                let newAlt = 0;
-                let newKts = 0;
-                let phase = 'PARKED';
-
-                if (elapsed < taxiTime) {
-                    phase = 'TAXI TO RUNWAY';
-                    const progress = elapsed / taxiTime;
-                    newKts = Math.floor(progress * 30);
-                } else if (timeLeft < taxiTime) {
-                    phase = 'TAXI TO GATE';
-                    const taxiInProgress = (taxiTime - timeLeft) / taxiTime;
-                    newKts = Math.floor(30 * (1 - taxiInProgress));
-                } else {
-                    const airElapsed = elapsed - taxiTime;
-                    const airTotal = flightTime;
-                    
-                    if (airElapsed < climbTime) {
-                        phase = 'CLIMB';
-                        const progress = airElapsed / climbTime;
-                        newAlt = Math.floor(progress * 38000);
-                        newKts = 140 + Math.floor(progress * (485 - 140));
-                    } else if (airElapsed > (airTotal - descentTime)) {
-                        phase = 'DESCENT';
-                        const descentElapsed = airElapsed - (airTotal - descentTime);
-                        const progress = descentElapsed / descentTime;
-                        newAlt = Math.floor(38000 * (1 - progress));
-                        newKts = 485 - Math.floor(progress * (485 - 140));
-                    } else {
-                        phase = 'CRUISE';
-                        newAlt = 38000 + Math.floor(Math.random() * 100 - 50);
-                        newKts = 485 + Math.floor(Math.random() * 4 - 2);
-                    }
+                if (flightPathRef.current) {
+                    flightPathRef.current.setLatLngs([[currentOrigin.lat, currentOrigin.lng], newPos]);
                 }
 
-                setFlightStats(prev => ({ ...prev, alt: newAlt, kts: newKts, phase: phase }));
-            };
+                // Calculate bearing for plane icon rotation
+                const dLon = (currentDest.lng - currentOrigin.lng) * Math.PI / 180;
+                const lat1 = currentOrigin.lat * Math.PI / 180;
+                const lat2 = currentDest.lat * Math.PI / 180;
+                const y = Math.sin(dLon) * Math.cos(lat2);
+                const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+                const bearing = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 
-            const calculateHeading = (lat1, lon1, lat2, lon2) => {
-                const toRad = (deg) => deg * Math.PI / 180;
-                const toDeg = (rad) => rad * 180 / Math.PI;
-                const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
-                const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
-                        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
-                const brng = toDeg(Math.atan2(y, x));
-                return (brng + 360) % 360;
-            };
-
-            const toggleSound = () => {
-                if (soundEnabled) stopSound();
-                else startSound();
-                setSoundEnabled(!soundEnabled);
-            };
-
-            const startSound = () => {
-                if (!audioCtxRef.current) audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-                const bufferSize = 4096;
-                const brownNoise = (function() {
-                    const lastOut = 0;
-                    const node = audioCtxRef.current.createScriptProcessor(bufferSize, 1, 1);
-                    node.onaudioprocess = function(e) {
-                        const output = e.outputBuffer.getChannelData(0);
-                        for (let i = 0; i < bufferSize; i++) {
-                        const white = Math.random() * 2 - 1;
-                        output[i] = (lastOut + (0.02 * white)) / 1.02;
-                        output[i] *= 3.5; 
-                        }
-                    };
-                    return node;
-                })();
-                const gainNode = audioCtxRef.current.createGain();
-                gainNode.gain.value = 0.05;
-                brownNoise.connect(gainNode);
-                gainNode.connect(audioCtxRef.current.destination);
-                oscillatorRef.current = brownNoise;
-                gainNodeRef.current = gainNode;
-            };
-
-            const stopSound = () => {
-                if (oscillatorRef.current) {
-                    oscillatorRef.current.disconnect();
-                    oscillatorRef.current = null;
+                const el = document.getElementById('plane-marker');
+                if (el) {
+                    el.style.transform = `rotate(${bearing - 45}deg)`;
                 }
-            };
+            }, [timeLeft, status, currentDest, totalDuration, currentOrigin]);
 
-            const bookFlight = (dest) => {
+            // --- ACTIONS ---
+
+            const startFlight = (dest) => {
                 setCurrentDest(dest);
+                setTotalDuration(dest.duration);
                 setTimeLeft(dest.duration);
-                setStatus('flying');
                 setSelectedMapDest(null);
-                if (soundEnabled) startSound();
+                setStatus('flying');
+                startSound();
             };
 
-            const crashFlight = () => {
-                setStatus('crashed');
+            const abortFlight = () => {
                 stopSound();
-                setUserData(prev => ({ ...prev, crashes: prev.crashes + 1 }));
+                setStatus('crashed');
+                setUserData(prev => ({
+                    ...prev,
+                    crashes: prev.crashes + 1
+                }));
             };
 
             const landFlight = () => {
-                setStatus('landed');
                 stopSound();
+                setStatus('landed');
                 setUserData(prev => ({
                     ...prev,
                     totalMiles: prev.totalMiles + currentDest.miles,
                     flightsCompleted: prev.flightsCompleted + 1,
+                    // Neuen Standort dauerhaft speichern (außer beim Test-Loop)
+                    currentLocationId: currentDest.id === 'test' ? prev.currentLocationId : currentDest.id
                 }));
             };
 
             const returnToTerminal = () => {
-                setStatus('terminal');
                 setCurrentDest(null);
-                stopSound();
-                setSoundEnabled(false);
-            };
-
-            const formatTime = (seconds) => {
-                const m = Math.floor(seconds / 60);
-                const s = seconds % 60;
-                return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                setStatus('terminal');
             };
 
             const getCurrentRank = () => {
-                return RANKS.slice().reverse().find(r => userData.totalMiles >= r.minMiles) || RANKS[0];
+                let rank = RANKS[0];
+                for (const r of RANKS) {
+                    if (userData.totalMiles >= r.minMiles) rank = r;
+                }
+                return rank;
             };
 
-            // --- VIEWS ---
+            const formatTime = (secs) => {
+                const m = Math.floor(secs / 60);
+                const s = secs % 60;
+                return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            };
 
             return (
-                <div className="w-full h-screen font-sans bg-black overflow-hidden select-none relative flex flex-col">
-                {/* MAP CONTAINER - Rendered ONCE and kept alive */}
-                <div className="relative flex-1 bg-slate-950 w-full h-full">
-                    <div ref={mapRef} className="w-full h-full z-0" style={{ background: '#1e1e1e' }} />
-                    
-                    {/* OVERLAYS */}
-                    
-                    {/* LOADING */}
-                    {status === 'loading' && (
-                    <div className="absolute inset-0 bg-slate-950 flex items-center justify-center z-[2000] text-white">
-                        <div className="flex flex-col items-center">
-                            <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
-                            <div className="text-xs font-mono text-slate-400">CONNECTING TO SAT...</div>
-                        </div>
+                <div className="relative w-screen h-screen bg-slate-950 overflow-hidden select-none font-sans">
+                    {/* Interactive Map Background */}
+                    <div ref={mapRef} className="absolute inset-0 z-0" />
+
+                    {/* UI Overlay */}
+                    <div className="relative z-10 w-full h-full flex flex-col justify-between pointer-events-none">
+                        
+                        {/* TERMINAL UI */}
+                        {status === 'terminal' && (
+                            <>
+                                <header className="bg-slate-900/90 border-b border-slate-800 px-6 py-4 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 pointer-events-auto">
+                                    <div className="flex items-center gap-3">
+                                        <div className="bg-blue-600 p-2 rounded-lg">
+                                            <Plane className="w-5 h-5 text-white" />
+                                        </div>
+                                        <div>
+                                            <h1 className="font-bold tracking-wider text-white text-sm md:text-base">FLIGHT FOCUS</h1>
+                                            <p className="text-[10px] font-mono text-slate-400">DEEP WORK AVIATION SYSTEM</p>
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-4 md:gap-6 text-xs md:text-sm font-mono text-slate-300">
+                                        <div className="flex items-center gap-1.5 bg-slate-800/80 px-3 py-1.5 rounded border border-slate-700">
+                                            <Home className="h-4 w-4 text-emerald-400"/> 
+                                            <span>LOC: <strong className="text-white">{currentOrigin.icao}</strong></span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 bg-slate-800/80 px-3 py-1.5 rounded border border-slate-700">
+                                            <Award className="h-4 w-4 text-amber-400"/> 
+                                            <span>{getCurrentRank().title}</span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 bg-slate-800/80 px-3 py-1.5 rounded border border-slate-700">
+                                            <Navigation className="h-4 w-4 text-blue-400"/> 
+                                            <span>{userData.totalMiles.toLocaleString()} NM</span>
+                                        </div>
+                                    </div>
+                                </header>
+
+                                <div className="mt-4 mx-auto bg-slate-900/85 px-4 py-1.5 rounded-full border border-slate-700 backdrop-blur-sm pointer-events-none">
+                                    <p className="text-xs text-slate-300 font-mono">DEPARTING {currentOrigin.name.toUpperCase()} — CLICK A DESTINATION ON THE MAP</p>
+                                </div>
+
+                                <div className="mt-auto pointer-events-auto flex justify-center pb-8 px-4">
+                                    {selectedMapDest && (
+                                        <div className="w-full max-w-md bg-slate-900/95 border border-slate-700 p-5 rounded-xl shadow-2xl backdrop-blur-md">
+                                            <div className="flex justify-between items-start mb-2">
+                                                <div>
+                                                    <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                                                        {selectedMapDest.name}
+                                                    </h3>
+                                                    <div className="text-xs font-mono text-blue-400 flex items-center gap-1.5 mt-0.5">
+                                                        <span>{currentOrigin.icao}</span>
+                                                        <ArrowRight className="w-3 h-3"/>
+                                                        <span>{selectedMapDest.icao}</span>
+                                                        <span className="text-slate-500">• {selectedMapDest.description}</span>
+                                                    </div>
+                                                </div>
+                                                <button onClick={() => setSelectedMapDest(null)} className="text-slate-400 hover:text-white p-1">✕</button>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-3 text-sm font-mono text-slate-200 my-4 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+                                                <div>
+                                                    <span className="text-slate-500 text-[10px] block uppercase">Focus Duration</span>
+                                                    <span className="text-base font-bold text-white">
+                                                        {selectedMapDest.id === 'test' ? '20 SEC' : `${Math.floor(selectedMapDest.duration / 60)} MIN`}
+                                                    </span>
+                                                </div>
+                                                <div>
+                                                    <span className="text-slate-500 text-[10px] block uppercase">Distance</span>
+                                                    <span className="text-base font-bold text-emerald-400">
+                                                        {selectedMapDest.miles.toLocaleString()} NM
+                                                    </span>
+                                                </div>
+                                            </div>
+
+                                            <button 
+                                                onClick={() => startFlight(selectedMapDest)}
+                                                className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg transition-colors uppercase tracking-wider text-sm shadow-lg shadow-blue-900/40 flex items-center justify-center gap-2"
+                                            >
+                                                <Plane className="w-4 h-4" />
+                                                Board Flight & Start Focus
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        )}
+
+                        {/* IN-FLIGHT UI */}
+                        {status === 'flying' && currentDest && (
+                            <>
+                                <div className="bg-slate-900/90 p-4 border-b border-slate-800 backdrop-blur-md pointer-events-auto flex justify-between items-center">
+                                    <div className="flex items-center gap-4">
+                                        <div className="flex flex-col">
+                                            <span className="text-[10px] text-slate-500 uppercase font-mono">Flight No.</span>
+                                            <span className="font-bold text-sm text-white font-mono">LX-{Math.floor(currentDest.miles / 10)}</span>
+                                        </div>
+                                        <div className="flex items-center gap-2 text-lg font-bold text-white font-mono">
+                                            <span>{currentOrigin.icao}</span>
+                                            <Plane className="w-4 h-4 text-amber-400 transform rotate-90"/>
+                                            <span>{currentDest.icao}</span>
+                                        </div>
+                                    </div>
+                                    <button 
+                                        onClick={toggleMute}
+                                        className="p-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+                                        title="Toggle Cabin Sound"
+                                    >
+                                        {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                                    </button>
+                                </div>
+
+                                <div className="mt-auto mb-8 mx-auto w-full max-w-md px-4 pointer-events-auto">
+                                    <div className="bg-slate-900/90 border border-slate-700/80 p-6 rounded-2xl backdrop-blur-md shadow-2xl text-center">
+                                        <div className="text-xs font-mono text-amber-400 uppercase tracking-widest mb-1">
+                                            En Route to {currentDest.name}
+                                        </div>
+                                        <div className="text-5xl font-mono font-bold text-white tracking-tight my-3">
+                                            {formatTime(timeLeft)}
+                                        </div>
+                                        
+                                        {/* Progress Bar */}
+                                        <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden mb-6">
+                                            <div 
+                                                className="bg-amber-400 h-full transition-all duration-1000 ease-linear"
+                                                style={{ width: `${((totalDuration - timeLeft) / totalDuration) * 100}%` }}
+                                            />
+                                        </div>
+
+                                        <button 
+                                            onClick={abortFlight}
+                                            className="px-5 py-2 bg-red-950/60 hover:bg-red-900/80 text-red-400 border border-red-800/60 rounded-lg text-xs font-mono uppercase tracking-wider transition-colors"
+                                        >
+                                            Emergency Abort (Lose Progress)
+                                        </button>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+
+                        {/* CRASHED UI */}
+                        {status === 'crashed' && (
+                            <div className="m-auto bg-slate-950/95 border border-red-800 p-8 rounded-2xl max-w-md mx-4 text-center backdrop-blur-md shadow-2xl pointer-events-auto">
+                                <div className="w-16 h-16 bg-red-950/80 border border-red-700 rounded-full flex items-center justify-center mx-auto mb-4">
+                                    <AlertTriangle className="w-8 h-8 text-red-500" />
+                                </div>
+                                <h2 className="text-2xl font-bold text-white mb-2">FLIGHT ABORTED</h2>
+                                <p className="text-slate-400 text-sm mb-6">
+                                    Focus session interrupted. No flight miles were logged and you remain stationed at {currentOrigin.name}.
+                                </p>
+                                <button 
+                                    onClick={returnToTerminal}
+                                    className="px-8 py-3 bg-red-900/50 border border-red-500 text-white font-bold rounded-lg hover:bg-red-800 transition-colors uppercase tracking-widest text-sm"
+                                >
+                                    Return to {currentOrigin.icao}
+                                </button>
+                            </div>
+                        )}
+
+                        {/* LANDED UI */}
+                        {status === 'landed' && currentDest && (
+                            <div className="m-auto bg-slate-950/95 border border-emerald-700 p-8 rounded-2xl max-w-md mx-4 text-center backdrop-blur-md shadow-2xl pointer-events-auto">
+                                <div className="w-16 h-16 bg-emerald-950/80 border border-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                                    <CheckCircle className="w-8 h-8 text-emerald-400" />
+                                </div>
+                                <h2 className="text-2xl font-bold text-white mb-1">TOUCHDOWN!</h2>
+                                <p className="text-emerald-400 font-mono text-xs uppercase tracking-wider mb-4">
+                                    Arrived at {currentDest.name} ({currentDest.icao})
+                                </p>
+                                <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 mb-6 font-mono text-sm">
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-400">Miles Earned:</span>
+                                        <span className="text-white font-bold">+{currentDest.miles.toLocaleString()} NM</span>
+                                    </div>
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-400">Current Rank:</span>
+                                        <span className="text-amber-400 font-bold">{getCurrentRank().title}</span>
+                                    </div>
+                                </div>
+                                <button 
+                                    onClick={returnToTerminal}
+                                    className="px-8 py-3 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-500 transition-colors uppercase tracking-widest text-sm shadow-lg shadow-emerald-900/50"
+                                >
+                                    Enter {currentDest.icao} Terminal
+                                </button>
+                            </div>
+                        )}
                     </div>
-                    )}
-
-                    {/* TERMINAL UI */}
-                    {status === 'terminal' && (
-                        <div className="absolute top-0 left-0 w-full h-full pointer-events-none flex flex-col justify-between z-[1000]">
-                        <header className="bg-slate-900/90 border-b border-slate-700 p-4 shadow-lg flex justify-between items-center pointer-events-auto backdrop-blur-md">
-                            <div className="flex items-center gap-2">
-                            <Plane className="h-6 w-6 text-blue-400" />
-                            <h1 className="text-xl font-bold tracking-widest font-mono text-white">FLIGHT OPS</h1>
-                            </div>
-                            <div className="flex gap-4 text-xs md:text-sm font-mono text-slate-400">
-                            <div className="flex items-center gap-1"><Home className="h-4 w-4 text-emerald-500"/> HUB: LSZH</div>
-                            <div className="flex items-center gap-1"><Award className="h-4 w-4"/> {getCurrentRank().title}</div>
-                            <div className="flex items-center gap-1"><Navigation className="h-4 w-4"/> {userData.totalMiles.toLocaleString()} NM</div>
-                            </div>
-                        </header>
-
-                        <div className="absolute top-20 left-1/2 transform -translate-x-1/2 bg-slate-900/80 px-4 py-1 rounded-full border border-slate-700 pointer-events-none">
-                            <p className="text-xs text-slate-300 font-mono">SELECT DESTINATION ON MAP</p>
-                        </div>
-
-                        <div className="pointer-events-auto flex justify-center pb-8 px-4">
-                            {selectedMapDest && (
-                            <div className="w-full max-w-md bg-slate-800/95 border border-slate-600 p-4 rounded-lg shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-5">
-                                <div className="flex justify-between items-start mb-2">
-                                    <div>
-                                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                                        {selectedMapDest.name}
-                                    </h3>
-                                    <div className="text-xs font-mono text-blue-400">LSZH <ArrowRight className="inline w-3 h-3"/> {selectedMapDest.icao}</div>
-                                    </div>
-                                    <button onClick={() => setSelectedMapDest(null)} className="text-slate-400 hover:text-white">✕</button>
-                                </div>
-                                <div className="flex justify-between text-sm font-mono text-slate-300 my-4 bg-slate-900/50 p-2 rounded">
-                                    <div>
-                                        <span className="text-slate-500 text-[10px] block">FLIGHT TIME</span>
-                                        {Math.floor(selectedMapDest.duration / 60)} MIN
-                                    </div>
-                                    <div>
-                                        <span className="text-slate-500 text-[10px] block">DISTANCE</span>
-                                        {selectedMapDest.miles} NM
-                                    </div>
-                                </div>
-                                <button 
-                                    onClick={() => bookFlight(selectedMapDest)}
-                                    className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded flex items-center justify-center gap-2 transition-colors shadow-lg shadow-blue-900/20"
-                                >
-                                    <Plane className="h-4 w-4" /> FILING FLIGHT PLAN
-                                </button>
-                            </div>
-                            )}
-                        </div>
-                        </div>
-                    )}
-
-                    {/* FLIGHT UI */}
-                    {status === 'flying' && currentDest && (
-                        <div className="absolute top-0 left-0 w-full h-full pointer-events-none flex flex-col justify-between z-[1000]">
-                        <div className="bg-slate-900/90 p-4 border-b border-slate-800 backdrop-blur-md pointer-events-auto flex justify-between items-center">
-                            <div className="flex items-center gap-4">
-                                <div className="flex flex-col">
-                                    <span className="text-[10px] text-slate-500 uppercase">Flight No.</span>
-                                    <span className="font-bold text-sm text-white">LX-{Math.floor(currentDest.miles / 10)}</span>
-                                </div>
-                                <div className="flex items-center gap-2 text-lg font-bold text-white font-mono">
-                                <span>LSZH</span>
-                                <Plane className="w-4 h-4 text-slate-500 transform rotate-90"/>
-                                <span>{currentDest.icao}</span>
-                                </div>
-                            </div>
-                            <button 
-                                onClick={toggleSound}
-                                className={`p-2 rounded-full transition-colors ${soundEnabled ? 'bg-blue-500/20 text-blue-400' : 'bg-slate-800 text-slate-500'}`}
-                            >
-                                {soundEnabled ? <Volume2 className="h-5 w-5"/> : <VolumeX className="h-5 w-5"/>}
-                            </button>
-                        </div>
-
-                        <div className="bg-slate-900/95 border-t border-slate-800 p-4 backdrop-blur-md pointer-events-auto">
-                            <div className="flex justify-between items-center mb-6 font-mono">
-                                <div>
-                                    <div className="text-[10px] text-slate-500 uppercase tracking-widest">Speed</div>
-                                    <div className="text-2xl font-bold text-white tabular-nums">{flightStats.kts} <span className="text-xs text-slate-500">kts</span></div>
-                                </div>
-                                <div>
-                                    <div className="text-[10px] text-slate-500 uppercase tracking-widest">Altitude</div>
-                                    <div className="text-2xl font-bold text-white tabular-nums">{flightStats.alt.toLocaleString()} <span className="text-xs text-slate-500">ft</span></div>
-                                </div>
-                                <div className="text-right">
-                                    <div className="text-[10px] text-slate-500 uppercase tracking-widest">Status</div>
-                                    <div className={`text-sm font-bold px-2 py-1 rounded ${flightStats.phase.includes('TAXI') ? 'bg-amber-900/50 text-amber-500' : 'bg-emerald-900/50 text-emerald-500'}`}>
-                                        {flightStats.phase}
-                                    </div>
-                                </div>
-                            </div>
-                            
-                            <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mb-4">
-                                <div 
-                                className="h-full bg-yellow-500 transition-all duration-1000 linear"
-                                style={{ width: `${((currentDest.duration - timeLeft) / currentDest.duration) * 100}%` }}
-                                />
-                            </div>
-
-                            <div className="flex justify-between items-end">
-                                <div className="text-xs text-slate-500 font-mono">
-                                    {formatTime(timeLeft)} remaining
-                                </div>
-                                <button 
-                                onClick={crashFlight}
-                                className="text-[10px] text-red-500 hover:text-red-400 uppercase tracking-wider border border-red-900/30 px-3 py-1 rounded hover:bg-red-900/20 transition-colors"
-                                >
-                                Abort Flight
-                                </button>
-                            </div>
-                        </div>
-                        </div>
-                    )}
-                    
-                    {/* CRASH UI */}
-                    {status === 'crashed' && (
-                        <div className="absolute inset-0 bg-red-950/90 z-[2000] flex flex-col items-center justify-center text-white backdrop-blur-xl animate-in zoom-in duration-300">
-                        <div className="mb-6 p-6 bg-red-900/50 rounded-full border border-red-500/20 shadow-[0_0_30px_rgba(220,38,38,0.3)]">
-                            <AlertTriangle className="h-16 w-16 text-red-500" />
-                        </div>
-                        <h2 className="text-4xl font-bold mb-2 tracking-tight font-mono">CONNECTION LOST</h2>
-                        <p className="text-red-200 mb-8 max-w-xs text-sm font-mono text-center">
-                            Flight tracking signal lost. Pilot abandoned session.
-                        </p>
-                        <button 
-                            onClick={returnToTerminal}
-                            className="px-8 py-3 bg-red-900/50 border border-red-500 text-white font-bold rounded hover:bg-red-800 transition-colors uppercase tracking-widest text-sm"
-                        >
-                            Return to LSZH
-                        </button>
-                        </div>
-                    )}
-
-                    {/* LANDED UI */}
-                    {status === 'landed' && currentDest && (
-                        <div className="absolute inset-0 bg-emerald-950/90 z-[2000] flex flex-col items-center justify-center text-white backdrop-blur-xl animate-in slide-in-from-bottom duration-500">
-                            <div className="mb-6 p-6 bg-emerald-900/50 rounded-full border border-emerald-500/20 shadow-[0_0_30px_rgba(16,185,129,0.3)]">
-                            <CheckCircle className="h-16 w-16 text-emerald-400" />
-                            </div>
-                            <h2 className="text-4xl font-bold mb-2 tracking-tight font-mono">ARRIVED</h2>
-                            <p className="text-emerald-400 mb-8 text-lg font-mono">{currentDest.name} ({currentDest.icao})</p>
-                            
-                            <div className="grid grid-cols-2 gap-px bg-emerald-900/30 border border-emerald-800 rounded-lg overflow-hidden mb-8 w-full max-w-sm">
-                            <div className="bg-emerald-900/20 p-4 text-center">
-                                <div className="text-3xl font-bold text-white">+{currentDest.miles}</div>
-                                <div className="text-[10px] uppercase text-emerald-500 tracking-widest">Miles</div>
-                            </div>
-                            <div className="bg-emerald-900/20 p-4 text-center border-l border-emerald-800">
-                                <div className="text-3xl font-bold text-white">{formatTime(currentDest.duration)}</div>
-                                <div className="text-[10px] uppercase text-emerald-500 tracking-widest">Duration</div>
-                            </div>
-                            </div>
-
-                            <button 
-                            onClick={returnToTerminal}
-                            className="px-8 py-3 bg-emerald-600 text-white font-bold rounded hover:bg-emerald-500 transition-colors uppercase tracking-widest text-sm shadow-lg shadow-emerald-900/50"
-                            >
-                            Return to LSZH
-                            </button>
-                        </div>
-                    )}
-                </div>
                 </div>
             );
         }
